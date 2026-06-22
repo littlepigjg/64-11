@@ -7,6 +7,10 @@ import type {
   HealthInfo,
   RegistryType,
   PackageSource,
+  SearchQuery,
+  SearchResult,
+  SearchHistoryEntry,
+  PopularSearchEntry,
 } from './types';
 
 const API_BASE = '/api';
@@ -44,6 +48,34 @@ export const api = {
     });
     return request<PackageListResponse>(`/packages?${qs.toString()}`);
   },
+
+  search: (params: SearchQuery = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v === undefined || v === '') return;
+      if (Array.isArray(v)) {
+        if (v.length) qs.set(k, v.join(','));
+      } else {
+        qs.set(k, String(v));
+      }
+    });
+    return request<SearchResult>(`/search?${qs.toString()}`);
+  },
+
+  trackSearch: (query: string) =>
+    request<{ success: boolean }>('/search/track', {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    }),
+
+  getSearchHistory: () =>
+    request<{ history: SearchHistoryEntry[] }>('/search/history'),
+
+  clearSearchHistory: () =>
+    request<{ success: boolean }>('/search/history', { method: 'DELETE' }),
+
+  getPopularSearches: () =>
+    request<{ popular: PopularSearchEntry[] }>('/search/popular'),
 
   getPackage: (registry: RegistryType, name: string) =>
     request<PackageInfo>(`/packages/${registry}/${encodeURIComponent(name)}`),

@@ -258,10 +258,61 @@ function serveAndCache(
   metadata.addVersion(pkgId, version, response.body.length, cachePath);
   metadata.incrementVersionDownload(pkgId, version);
 
+  enrichPypiMetadata(packageName).catch(() => {});
+
   res.setHeader('Content-Length', response.body.length.toString());
   res.setHeader('Content-Type', response.headers['content-type'] || 'application/octet-stream');
   res.setHeader('X-Cache', 'MISS');
   res.send(response.body);
+}
+
+async function enrichPypiMetadata(packageName: string, body?: Buffer): Promise<void> {
+  try {
+    let data: any;
+    if (body) {
+      data = JSON.parse(body.toString('utf-8'));
+    } else {
+      const response = await makeRequest(
+        `${config.pypi.upstream}/pypi/${encodeURIComponent(packageName)}/json`,
+        { timeout: 10000 }
+      );
+      if (response.statusCode !== 200) return;
+      data = JSON.parse(response.body.toString('utf-8'));
+    }
+
+    const info = data?.info;
+    if (!info) return;
+
+    const metadata = getMetadataIndex();
+    const identities = metadata.getPackageIdentities('pypi');
+    const match = identities.find((id) => pypiNamesMatch(id.name, packageName));
+    if (!match) return;
+
+    const summary = typeof info.summary === 'string' && info.summary.trim() ? info.summary : '';
+    const longDesc = typeof info.description === 'string' ? info.description : '';
+    const author = (typeof info.author === 'string' && info.author.trim())
+      || (typeof info.author_email === 'string' && info.author_email.trim())
+      || '';
+    const license = typeof info.license === 'string' && info.license.trim() && info.license.trim().toUpperCase() !== 'UNKNOWN'
+      ? info.license.trim()
+      : '';
+    const keywordsRaw = typeof info.keywords === 'string' ? info.keywords : '';
+    const keywords = keywordsRaw.trim()
+      ? keywordsRaw.split(',').map((s: string) => s.trim()).filter(Boolean).slice(0, 50)
+      : undefined;
+
+    metadata.upsertPackageInfo({
+      name: match.name,
+      registry: 'pypi',
+      description: summary || longDesc.slice(0, 500) || undefined,
+      author: author || undefined,
+      license: license || undefined,
+      keywords,
+      readme: longDesc ? longDesc.slice(0, 20000) : undefined,
+    });
+  } catch {
+    // enrichment is best-effort; ignore errors
+  }
 }
 
 pypiRouter.get('/pypi/:package/json', async (req: Request, res: Response, next: NextFunction) => {
@@ -273,6 +324,10 @@ pypiRouter.get('/pypi/:package/json', async (req: Request, res: Response, next: 
     res.status(response.statusCode);
     res.setHeader('Content-Type', response.headers['content-type'] || 'application/json');
     res.send(response.body);
+
+    if (response.statusCode === 200) {
+      enrichPypiMetadata(packageName, response.body).catch(() => {});
+    }
   } catch (err) {
     next(err);
   }

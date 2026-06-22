@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { ensureDir, formatDate, getDirSize } from '../../utils';
 import { config } from '../../config';
-import type { PackageInfo, PackageVersion, CacheStats, StorageTrend, CachePolicy, RegistryType, PackageSource } from '../../types';
+import type { PackageInfo, PackageVersion, CacheStats, StorageTrend, CachePolicy, RegistryType, PackageSource, SearchablePackage, SearchHistoryEntry, PopularSearchEntry } from '../../types';
 
 interface DBPackage {
   id: number;
@@ -13,6 +13,8 @@ interface DBPackage {
   description?: string;
   author?: string;
   license?: string;
+  keywords?: string[];
+  readme?: string;
   latestVersion: string;
   createdAt: number;
   updatedAt: number;
@@ -31,6 +33,17 @@ interface DBVersion {
   downloadCount: number;
 }
 
+interface DBSearchHistoryEntry {
+  query: string;
+  timestamp: number;
+}
+
+interface DBPopularStat {
+  query: string;
+  count: number;
+  lastUsed: number;
+}
+
 interface DB {
   nextPackageId: number;
   nextVersionId: number;
@@ -38,6 +51,8 @@ interface DB {
   versions: DBVersion[];
   storageTrend: StorageTrend[];
   cachePolicy: CachePolicy;
+  searchHistory: DBSearchHistoryEntry[];
+  searchStats: Record<string, DBPopularStat>;
 }
 
 const DEFAULT_POLICY: CachePolicy = {
@@ -71,6 +86,8 @@ export class MetadataIndex {
           versions: parsed.versions || [],
           storageTrend: parsed.storageTrend || [],
           cachePolicy: parsed.cachePolicy || { ...DEFAULT_POLICY, ...config.cache },
+          searchHistory: parsed.searchHistory || [],
+          searchStats: parsed.searchStats || {},
         };
       } catch {
         // fall through to default
@@ -83,6 +100,8 @@ export class MetadataIndex {
       versions: [],
       storageTrend: [],
       cachePolicy: { ...DEFAULT_POLICY, ...config.cache },
+      searchHistory: [],
+      searchStats: {},
     };
   }
 
@@ -140,6 +159,8 @@ export class MetadataIndex {
       if (info.description !== undefined) existing.description = info.description;
       if (info.author !== undefined) existing.author = info.author;
       if (info.license !== undefined) existing.license = info.license;
+      if (info.keywords !== undefined) existing.keywords = info.keywords;
+      if (info.readme !== undefined) existing.readme = info.readme;
       if (info.latestVersion !== undefined) existing.latestVersion = info.latestVersion;
       if (info.source !== undefined) existing.source = info.source;
       existing.updatedAt = now;
@@ -232,6 +253,8 @@ export class MetadataIndex {
       description: pkg.description,
       author: pkg.author,
       license: pkg.license,
+      keywords: pkg.keywords,
+      readme: pkg.readme,
       latestVersion: pkg.latestVersion,
       createdAt: pkg.createdAt,
       updatedAt: pkg.updatedAt,
@@ -297,6 +320,7 @@ export class MetadataIndex {
       description: pkg.description,
       author: pkg.author,
       license: pkg.license,
+      keywords: pkg.keywords,
       latestVersion: pkg.latestVersion,
       createdAt: pkg.createdAt,
       updatedAt: pkg.updatedAt,
@@ -460,6 +484,95 @@ export class MetadataIndex {
       if (acc >= neededBytes) break;
     }
     return result;
+  }
+
+  getSearchablePackages(): SearchablePackage[] {
+    const versionCounts = new Map<number, number>();
+    for (const v of this.db.versions) {
+      versionCounts.set(v.packageId, (versionCounts.get(v.packageId) || 0) + 1);
+    }
+
+    return this.db.packages.map<SearchablePackage>((pkg) => ({
+      name: pkg.name,
+      registry: pkg.registry,
+      source: pkg.source,
+      scope: pkg.scope,
+      description: pkg.description,
+      author: pkg.author,
+      license: pkg.license,
+      keywords: pkg.keywords,
+      readme: pkg.readme,
+      latestVersion: pkg.latestVersion,
+      createdAt: pkg.createdAt,
+      updatedAt: pkg.updatedAt,
+      totalSize: pkg.totalSize,
+      downloadCount: pkg.downloadCount,
+      versionCount: versionCounts.get(pkg.id) || 0,
+    }));
+  }
+
+  getSearchIndexSignature(): string {
+    let maxUpdated = 0;
+    for (const p of this.db.packages) {
+      if (p.updatedAt > maxUpdated) maxUpdated = p.updatedAt;
+    }
+    return `${this.db.packages.length}:${maxUpdated}`;
+  }
+
+  getPackageIdentities(registry?: RegistryType): Array<{ name: string; registry: RegistryType }> {
+    return this.db.packages
+      .filter((p) => !registry || p.registry === registry)
+      .map((p) => ({ name: p.name, registry: p.registry }));
+  }
+
+  private normalizeQuery(query: string): string {
+    return query.trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  recordSearch(query: string): void {
+    const normalized = this.normalizeQuery(query);
+    if (!normalized) return;
+
+    this.db.searchHistory = this.db.searchHistory.filter(
+      (h) => h.query.toLowerCase() !== normalized
+    );
+    this.db.searchHistory.unshift({ query: query.trim(), timestamp: Date.now() });
+    if (this.db.searchHistory.length > 50) {
+      this.db.searchHistory = this.db.searchHistory.slice(0, 50);
+    }
+
+    const stat = this.db.searchStats[normalized];
+    if (stat) {
+      stat.count += 1;
+      stat.lastUsed = Date.now();
+      stat.query = query.trim();
+    } else {
+      this.db.searchStats[normalized] = {
+        query: query.trim(),
+        count: 1,
+        lastUsed: Date.now(),
+      };
+    }
+    this.scheduleSave();
+  }
+
+  getSearchHistory(limit: number = 10): SearchHistoryEntry[] {
+    return this.db.searchHistory.slice(0, limit).map((h) => ({
+      query: h.query,
+      timestamp: h.timestamp,
+    }));
+  }
+
+  clearSearchHistory(): void {
+    this.db.searchHistory = [];
+    this.scheduleSave();
+  }
+
+  getPopularSearches(limit: number = 8): PopularSearchEntry[] {
+    return Object.values(this.db.searchStats)
+      .sort((a, b) => b.count - a.count || b.lastUsed - a.lastUsed)
+      .slice(0, limit)
+      .map((s) => ({ query: s.query, count: s.count, lastUsed: s.lastUsed }));
   }
 
   close(): void {

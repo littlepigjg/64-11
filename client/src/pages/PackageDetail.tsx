@@ -11,6 +11,8 @@ import {
   FileText,
   Loader2,
   AlertTriangle,
+  BookOpen,
+  Tag,
 } from 'lucide-react';
 import { api } from '../api';
 import type { PackageInfo, RegistryType } from '../types';
@@ -148,7 +150,7 @@ export default function PackageDetail() {
           <InfoCard icon={Calendar} label="最后更新" value={formatRelativeTime(pkg.updatedAt)} />
         </div>
 
-        {(pkg.author || pkg.license) && (
+        {(pkg.author || pkg.license || (pkg.keywords && pkg.keywords.length > 0)) && (
           <div className="mt-6 pt-6 border-t border-slate-100 grid grid-cols-2 gap-4">
             {pkg.author && (
               <div>
@@ -162,9 +164,40 @@ export default function PackageDetail() {
                 <p className="text-slate-700 mt-1">{pkg.license}</p>
               </div>
             )}
+            {pkg.keywords && pkg.keywords.length > 0 && (
+              <div className="col-span-2">
+                <span className="flex items-center gap-1 text-xs text-slate-400 uppercase tracking-wide">
+                  <Tag size={11} /> 关键词
+                </span>
+                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                  {pkg.keywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="badge bg-slate-100 text-slate-600"
+                    >
+                      {kw}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      {pkg.readme && (
+        <div className="card p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <BookOpen size={18} className="text-indigo-600" />
+            <h2 className="text-lg font-semibold text-slate-800">README</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <pre className="text-sm text-slate-700 whitespace-pre-wrap break-words font-mono bg-slate-50 rounded-lg p-4 max-h-96 overflow-y-auto">
+              {pkg.readme}
+            </pre>
+          </div>
+        </div>
+      )}
 
       <div className="card p-6">
         <div className="flex items-center justify-between mb-4">

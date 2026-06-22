@@ -138,6 +138,10 @@ async function handleNpmMetadata(packageName: string, res: Response): Promise<vo
     description: pkgData.description,
     author: typeof pkgData.author === 'string' ? pkgData.author : pkgData.author?.name,
     license: typeof pkgData.license === 'string' ? pkgData.license : pkgData.license?.type,
+    keywords: Array.isArray(pkgData.keywords)
+      ? pkgData.keywords.map((k: unknown) => String(k)).slice(0, 50)
+      : undefined,
+    readme: typeof pkgData.readme === 'string' ? pkgData.readme.slice(0, 20000) : undefined,
     latestVersion: pkgData['dist-tags']?.latest || '',
     source: 'cache',
     scope,
@@ -368,12 +372,18 @@ async function handlePublishNpmPackage(packageName: string, req: Request, res: R
   cache.writeFile(filePath, tarballBuffer);
 
   const pkgId = metadata.getOrCreatePackage(packageName, 'npm', 'private', scope);
+  const rawKeywords = versionData.keywords || body.keywords;
+  const rawReadme = typeof body.readme === 'string' ? body.readme : versionData.readme;
   metadata.upsertPackageInfo({
     name: packageName,
     registry: 'npm',
     description: body.description,
     author: typeof body.author === 'string' ? body.author : body.author?.name,
     license: typeof body.license === 'string' ? body.license : body.license?.type,
+    keywords: Array.isArray(rawKeywords)
+      ? rawKeywords.map((k: unknown) => String(k)).slice(0, 50)
+      : undefined,
+    readme: typeof rawReadme === 'string' ? rawReadme.slice(0, 20000) : undefined,
     latestVersion: version,
     source: 'private',
     scope,

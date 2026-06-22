@@ -19,6 +19,8 @@ export interface PackageInfo {
   description?: string;
   author?: string;
   license?: string;
+  keywords?: string[];
+  readme?: string;
   scope?: string;
   createdAt: number;
   updatedAt: number;
@@ -29,6 +31,50 @@ export interface PackageInfo {
 export interface PackageListResponse {
   packages: PackageInfo[];
   total: number;
+}
+
+export interface SearchHistoryEntry {
+  query: string;
+  timestamp: number;
+}
+
+export interface PopularSearchEntry {
+  query: string;
+  count: number;
+  lastUsed: number;
+}
+
+export interface SearchFacetValue {
+  value: string;
+  count: number;
+}
+
+export interface SearchFacets {
+  authors: SearchFacetValue[];
+  licenses: SearchFacetValue[];
+  keywords: SearchFacetValue[];
+}
+
+export type SearchSortBy = 'relevance' | 'name' | 'updatedAt' | 'size' | 'downloads';
+
+export interface SearchQuery {
+  q?: string;
+  author?: string;
+  license?: string;
+  keywords?: string[];
+  registry?: RegistryType;
+  source?: PackageSource;
+  sortBy?: SearchSortBy;
+  sortOrder?: 'asc' | 'desc';
+  limit?: number;
+  offset?: number;
+}
+
+export interface SearchResult {
+  packages: PackageInfo[];
+  total: number;
+  facets: SearchFacets;
+  query: string;
 }
 
 export interface CacheStats {
